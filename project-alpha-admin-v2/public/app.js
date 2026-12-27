@@ -1,6 +1,10 @@
 const $=s=>document.querySelector(s);
-let currentUser,roles=[],canAudit=false,activePage='dashboard',toastTimer;
-const titles={dashboard:'Áttekintés',users:'Felhasználók',requests:'Regisztrációs kérelmek',audit:'Admin napló'};
+let currentUser,roles=[],permissions=[],activePage='dashboard',toastTimer,usersCache=[],permissionData=null,editedRole=null;
+const can=k=>permissions.includes(k);
+const isOwner=()=>currentUser.role==='Tulajdonos';
+const lower=r=>roles.indexOf(r)>roles.indexOf(currentUser.role);
+const permNames={'users.view':'Felhasználók megtekintése','audit.view':'Admin napló','users.role':'Rang módosítása','users.status':'Fiókhozzáférés kezelése'};
+const titles={dashboard:'Áttekintés',users:'Felhasználók',requests:'Regisztrációs kérelmek',audit:'Admin napló',permissions:'Rangok és jogosultságok',profile:'Fiókbeállítások'};
 const statuses={active:'AKTÍV',disabled:'LETILTVA',pending:'FÜGGŐBEN',rejected:'ELUTASÍTVA'};
 const fmt=t=>new Date(t).toLocaleString('hu-HU');
 function node(tag,text,cls){const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(cls)e.className=cls;return e}
@@ -13,29 +17,84 @@ async function api(url,method='GET',data={}){
 }
 function toast(msg){const e=$('#toast');e.textContent=msg;e.setAttribute('role','status');e.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>e.classList.remove('show'),4000)}
 function button(text,style,fn){const b=node('button',text,'action '+style);b.type='button';b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){toast(e.message)}finally{b.disabled=false}};return b}
-function roleSelect(value='Admin 1'){const s=node('select');s.setAttribute('aria-label','Rang');roles.filter(r=>r!=='Tulajdonos').forEach(r=>{const o=node('option',r);o.value=r;o.selected=r===value;s.append(o)});return s}
+function roleSelect(value='Admin 1',restricted=false){const s=node('select');s.setAttribute('aria-label','Rang');roles.filter(r=>r!=='Tulajdonos'&&(!restricted||lower(r))).forEach(r=>{const o=node('option',r);o.value=r;o.selected=r===value;s.append(o)});return s}
 function cell(row,text){const td=node('td',text);row.append(td);return td}
 function statusCell(row,s){cell(row).append(node('span',statuses[s]||s,'pill '+(s==='active'?'':s==='pending'?'pending':'off')))}
 function empty(body,cols,msg){const row=node('tr'),td=cell(row,msg);td.colSpan=cols;body.append(row)}
-async function loadDashboard(){const d=await api('/api/users');$('#userCount').textContent=d.users.length}
-async function loadUsers(){
-  const d=await api('/api/users'),body=$('#usersTable');body.replaceChildren();
-  d.users.forEach(u=>{
-    const row=node('tr');cell(row,u.username);cell(row,u.role);statusCell(row,u.status);
-    const actions=cell(row);
-    if(currentUser.role==='Tulajdonos'&&u.role!=='Tulajdonos'){
-      const box=node('div',undefined,'action-group'),select=roleSelect(u.role);
-      box.append(select,button('Mentés','',async()=>{await api('/api/users/'+u.id,'PATCH',{action:'role',role:select.value});toast('Rang mentve.');await loadUsers()}),
-      button(u.status==='active'?'Letiltás':'Aktiválás',u.status==='active'?'reject':'accept',async()=>{if(!confirm(u.username+' – biztosan módosítod a hozzáférést?'))return;await api('/api/users/'+u.id,'PATCH',{action:u.status==='active'?'disable':'enable'});await loadUsers();toast('Hozzáférés frissítve.')}));
-      actions.append(box);
-    }else actions.textContent='—';
-    body.append(row);
-  });
-  if(!d.users.length)empty(body,4,'Nincs felhasználó.');
+function updateBadge(n){const badge=$('#requestBadge');badge.textContent=n;badge.classList.toggle('hidden',!n)}
+async function loadDashboard(){
+  const d=await api('/api/overview');
+  $('#membersStat').classList.toggle('hidden',!d.counts);
+  $('#rankPanel').classList.toggle('hidden',!d.counts);
+  if(d.counts){
+    $('#userCount').textContent=d.counts.active;$('#disabledCount').textContent='Letiltva: '+d.counts.disabled;
+    const bars=$('#rankBars');bars.replaceChildren();const max=Math.max(1,...d.ranks.map(x=>x.count));
+    d.ranks.forEach(x=>{const row=node('div',undefined,'rank-row'),bar=node('progress');bar.max=max;bar.value=x.count;bar.setAttribute('aria-label',x.role);row.append(node('span',x.role),bar,node('b',String(x.count)));bars.append(row)});
+  }
+  $('#pendingStat').classList.toggle('hidden',d.pending===null);
+  if(d.pending!==null){$('#dashboardPending').textContent=d.pending;updateBadge(d.pending)}
+  const chips=$('#myPermissions');chips.replaceChildren();
+  [...d.permissions.map(k=>permNames[k]),...(isOwner()?['Regisztrációk elbírálása','Jogosultságok beállítása']:[])].forEach(k=>chips.append(node('span',k,'role-chip')));
+  if(!chips.children.length)chips.append(node('p','Saját fiók elérése','muted'));
 }
+async function loadUsers(){const d=await api('/api/users');usersCache=d.users;renderUsers()}
+function renderUsers(){
+  const body=$('#usersTable');body.replaceChildren();
+  const search=$('#userSearch').value.toLowerCase(),filter=$('#userFilter').value;
+  const matching=usersCache.filter(u=>u.username.toLowerCase().includes(search)&&(!filter||u.status===filter));
+  matching.forEach(u=>{
+    const row=node('tr'),userCell=cell(row),namebox=node('div',undefined,'user-cell');namebox.append(node('div',u.username.slice(0,2).toUpperCase(),'avatar mini'),node('b',u.username));userCell.append(namebox);cell(row).append(node('span',u.role,'role-chip'));statusCell(row,u.status);
+    const actions=cell(row),box=node('div',undefined,'action-group');
+    if(u.role!=='Tulajdonos'&&u.id!==currentUser.id&&lower(u.role)){
+      if(can('users.role')){
+        const select=roleSelect(u.role,true);
+        box.append(select,button('Mentés','',async()=>{await api('/api/users/'+u.id,'PATCH',{action:'role',role:select.value});toast('Rang mentve.');await loadUsers()}));
+      }
+      if(can('users.status'))box.append(button(u.status==='active'?'Letiltás':'Aktiválás',u.status==='active'?'reject':'accept',async()=>{if(!confirm(u.username+' – biztosan módosítod a hozzáférést?'))return;await api('/api/users/'+u.id,'PATCH',{action:u.status==='active'?'disable':'enable'});await loadUsers();toast('Hozzáférés frissítve.')}));
+    }
+    if(box.children.length)actions.append(box);else actions.textContent='—';
+    body.append(row);
+  });if(!matching.length)empty(body,4,'Nincs találat.');
+}
+async function loadPermissions(){
+  permissionData=await api('/api/permissions');
+  const list=$('#roleList');list.replaceChildren();
+  permissionData.roles.forEach(role=>{const b=node('button',undefined,'role-item');b.type='button';b.dataset.role=role;b.append(node('span',role),node('small',role==='Tulajdonos'?'Védett':permissionData.matrix[role].length+' / '+permissionData.catalog.length));b.onclick=()=>selectPermissionRole(role);list.append(b)});
+  selectPermissionRole(editedRole||'Admin 1');
+}
+function selectPermissionRole(role){
+  editedRole=role;$('#editedRole').textContent=role;
+  document.querySelectorAll('.role-item').forEach(b=>b.classList.toggle('selected',b.dataset.role===role));
+  const box=$('#permissionOptions');box.replaceChildren();
+  for(const p of permissionData.catalog){
+    const row=node('label',undefined,'permission-row'),text=node('div');
+    text.append(node('b',p.label),node('small',p.description));
+    const input=node('input');input.type='checkbox';input.value=p.id;input.checked=permissionData.matrix[role].includes(p.id);input.disabled=role==='Tulajdonos';
+    input.onchange=()=>{
+      if(input.checked&&(p.id==='users.role'||p.id==='users.status'))box.querySelector('input[value="users.view"]').checked=true;
+      if(p.id==='users.view'&&!input.checked)for(const child of box.querySelectorAll('input'))if(['users.role','users.status'].includes(child.value))child.checked=false;
+      $('#savePermissions').disabled=false;
+    };
+    row.append(text,input);box.append(row);
+  }
+  $('#permissionHint').textContent=role==='Tulajdonos'?'A Tulajdonos minden jogosultsága védett.':'A mentés az adott rang minden tagjára azonnal érvényes.';
+  $('#savePermissions').disabled=true;
+}
+$('#savePermissions').onclick=async()=>{
+  const b=$('#savePermissions');b.disabled=true;const role=editedRole;
+  try{const values=[...$('#permissionOptions').querySelectorAll('input:checked')].map(i=>i.value);
+    await api('/api/permissions','PATCH',{role,permissions:values});toast('Jogosultságok mentve.');await loadPermissions();
+  }catch(e){toast(e.message);b.disabled=false}
+};
+async function loadProfile(){ $('#accountName').textContent=currentUser.username;$('#accountRole').textContent=currentUser.role;$('#accountAvatar').textContent=currentUser.username.slice(0,2).toUpperCase();$('#accountSince').textContent='Fiók létrehozása: '+fmt(currentUser.created_at); }
+$('#passwordForm').onsubmit=async e=>{
+  e.preventDefault();const f=new FormData(e.target),b=e.target.querySelector('button');
+  if(f.get('newPassword')!==f.get('repeat'))return toast('A két új jelszó nem egyezik.');
+  b.disabled=true;try{await api('/api/password','POST',{currentPassword:f.get('currentPassword'),newPassword:f.get('newPassword')});e.target.reset();location.replace('/')}catch(err){toast(err.message);b.disabled=false}
+};
 async function loadRequests(){
   const d=await api('/api/requests'),body=$('#requestsTable');body.replaceChildren();
-  $('#pendingCount').textContent=d.requests.filter(u=>u.status==='pending').length+' függőben';
+  const pending=d.requests.filter(u=>u.status==='pending').length;$('#pendingCount').textContent=pending+' függőben';updateBadge(pending);
   d.requests.forEach(u=>{
     const row=node('tr');cell(row,u.username);cell(row,fmt(u.created_at));statusCell(row,u.status);const actions=cell(row);
     if(u.status==='pending'){
@@ -51,13 +110,25 @@ async function loadAudit(){
   d.entries.forEach(e=>{const row=node('div',undefined,'audit-row');row.append(node('span',e.actor+' · '+e.action+(e.target?' · '+e.target:'')),node('small',fmt(e.created_at)));list.append(row)});
 }
 async function navigate(page){
-  if(page==='requests'&&currentUser.role!=='Tulajdonos'||page==='audit'&&!canAudit)return;
+  if(['requests','permissions'].includes(page)&&!isOwner()||page==='audit'&&!can('audit.view')||page==='users'&&!can('users.view'))return;
   activePage=page;document.querySelectorAll('.page').forEach(e=>e.classList.toggle('hidden',e.id!==page+'Page'));
   document.querySelectorAll('.nav').forEach(e=>e.classList.toggle('active',e.dataset.page===page));$('#pageTitle').textContent=titles[page];
-  try{await ({dashboard:loadDashboard,users:loadUsers,requests:loadRequests,audit:loadAudit})[page]()}catch(e){toast(e.message)}
+  try{await ({dashboard:loadDashboard,users:loadUsers,requests:loadRequests,audit:loadAudit,permissions:loadPermissions,profile:loadProfile})[page]()}catch(e){toast(e.message)}
 }
 document.querySelectorAll('.nav').forEach(b=>b.onclick=()=>navigate(b.dataset.page));
 $('#refreshUsers').onclick=()=>loadUsers().catch(e=>toast(e.message));
+$('#userSearch').oninput=renderUsers;$('#userFilter').onchange=renderUsers;
+$('#refreshAudit').onclick=()=>loadAudit().catch(e=>toast(e.message));$('#refreshPermissions').onclick=()=>loadPermissions().catch(e=>toast(e.message));
+$('#profileAvatar').onclick=()=>navigate('profile');$('#openRequests').onclick=()=>navigate('requests');
 $('#refreshRequests').onclick=()=>loadRequests().catch(e=>toast(e.message));
 $('#logoutBtn').onclick=async()=>{try{await api('/api/logout','POST');location.replace('/')}catch(e){toast(e.message)}};
-(async()=>{try{const d=await api('/api/me');currentUser=d.user;roles=d.roles;canAudit=d.canAudit;$('#profileName').textContent=currentUser.username;$('#profileRole').textContent=currentUser.role;$('#myRank').textContent=currentUser.role;$('.avatar').textContent=currentUser.username.slice(0,2).toUpperCase();$('[data-page="requests"]').classList.toggle('hidden',currentUser.role!=='Tulajdonos');$('[data-page="audit"]').classList.toggle('hidden',!canAudit);await navigate('dashboard')}catch(e){toast(e.message)}})();
+(async()=>{try{
+  const d=await api('/api/me');currentUser=d.user;roles=d.roles;permissions=d.permissions||[];
+  $('#profileName').textContent=currentUser.username;$('#profileRole').textContent=currentUser.role;$('#myRank').textContent=currentUser.role;
+  $('#profileAvatar').textContent=currentUser.username.slice(0,2).toUpperCase();$('#welcomeName').textContent=currentUser.username;
+  $('#welcomeDate').textContent=new Date().toLocaleDateString('hu-HU',{year:'numeric',month:'long',day:'numeric',weekday:'long'});
+  $('[data-page="users"]').classList.toggle('hidden',!can('users.view'));$('[data-page="audit"]').classList.toggle('hidden',!can('audit.view'));
+  for(const page of ['requests','permissions'])$('[data-page="'+page+'"]').classList.toggle('hidden',!isOwner());
+  await navigate('dashboard');
+  if(isOwner())setInterval(async()=>{try{const d=await api('/api/overview');updateBadge(d.pending);if(activePage==='dashboard')$('#dashboardPending').textContent=d.pending}catch{}},30000);
+}catch(e){toast(e.message)}})();
