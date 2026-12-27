@@ -119,3 +119,8 @@ footer{padding:20px 0 24px;color:var(--muted);font-size:10px;letter-spacing:.5px
 .login-card .primary span{display:none}
 .login-card .error:empty{min-height:0;margin:12px 0}
 @media(min-width:1051px){.shell{grid-template-columns:256px minmax(0,1fr)}}
+
+#serverStatusPanel{grid-column:1/-1}
+#serverStatusPanel .action-group{margin-top:12px}
+#serverStatusPanel input{margin:8px 0}
+#serverStatusPanel .pill{display:inline-block}
