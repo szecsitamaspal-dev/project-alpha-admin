@@ -1,0 +1,27 @@
+# A fizetős adatbázis nem jár le automatikusan; a létrehozás költséggel jár.
+# Ellenőrizd az árat, mielőtt jóváhagyod a Blueprint telepítését.
+services:
+  - type: web
+    name: project-alpha-admin
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: 24.24.0
+      - key: OWNER_USERNAME
+        sync: false
+      - key: OWNER_PASSWORD
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: project-alpha-db
+          property: connectionString
+databases:
+  - name: project-alpha-db
+    plan: basic-256mb
+    ipAllowList: []

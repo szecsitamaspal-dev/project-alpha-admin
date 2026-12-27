@@ -1,0 +1,9 @@
+{
+  "name":"project-alpha-admin",
+  "version":"2.0.0",
+  "private":true,
+  "description":"Project-Alpha owner-approved admin panel",
+  "scripts":{"start":"node --env-file-if-exists=.env server.js","dev":"node --env-file-if-exists=.env --watch server.js","test":"node --test"},
+  "engines":{"node":">=24 <25"},
+  "dependencies":{"pg":"^8.16.3"}
+}

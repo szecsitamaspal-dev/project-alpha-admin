@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#10141d">
+  <title>Project-Alpha | Admin</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="noise"></div>
+  <main id="appView" class="shell">
+    <aside class="sidebar">
+      <div class="brand"><div class="brand-mark small">PA<span>✦</span></div><div><b>PROJECT-ALPHA</b><small>ADMINISTRATION</small></div></div>
+      <div class="side-label">MENÜ</div>
+      <button class="nav active" data-page="dashboard">▦ <span>Áttekintés</span></button>
+      <button class="nav" data-page="users">♙ <span>Felhasználók</span></button>
+      <button class="nav hidden" data-page="requests">＋ <span>Regisztrációs kérelmek</span></button>
+      <button class="nav hidden" data-page="audit">≡ <span>Admin napló</span></button>
+      <div class="sidebar-bottom"><div class="online"></div> RENDSZER AKTÍV</div>
+    </aside>
+    <section class="main">
+      <header class="topbar"><div><span class="eyebrow">PROJECT-ALPHA / CONTROL CENTER</span><h2 id="pageTitle">Áttekintés</h2></div><div class="profile"><div class="avatar">PA</div><div><b id="profileName">—</b><small id="profileRole">—</small></div><button id="logoutBtn" class="logout">Kilépés ↗</button></div></header>
+      <section id="dashboardPage" class="page">
+        <div class="welcome"><div><span class="eyebrow">ÜDVÖZLÜNK A RENDSZERBEN</span><h1>Adminisztráció,<br><em>egyetlen helyen.</em></h1><p>A Project-Alpha privát kezelőfelülete.</p></div><div class="welcome-symbol">PA<span>✦</span></div></div>
+        <div class="stats"><article class="stat"><span>FELHASZNÁLÓK</span><strong id="userCount">—</strong><small>Jóváhagyott fiókok</small></article><article class="stat"><span>SAJÁT RANGOD</span><strong id="myRank">—</strong><small>Hozzáférési szinted</small></article><article class="stat"><span>HOZZÁFÉRÉS</span><strong class="green">AKTÍV</strong><small>Hitelesített munkamenet</small></article></div>
+        <div class="panel"><div class="panel-head"><div><span class="eyebrow">SYSTEM STATUS</span><h3>Rendszerinformációk</h3></div><span class="status">● ONLINE</span></div><p class="muted">A Project-Alpha felületéhez csak jóváhagyott, aktív fiókok férhetnek hozzá.</p></div>
+      </section>
+      <section id="usersPage" class="page hidden"><div class="panel"><div class="panel-head"><div><span class="eyebrow">ACCESS CONTROL</span><h3>Felhasználók kezelése</h3></div><button class="subtle" id="refreshUsers">Frissítés ↻</button></div><div class="table-wrap"><table><thead><tr><th>FELHASZNÁLÓ</th><th>RANG</th><th>ÁLLAPOT</th><th>MŰVELET</th></tr></thead><tbody id="usersTable"></tbody></table></div></div></section>
+      <section id="requestsPage" class="page hidden"><div class="panel"><div class="panel-head"><div><span class="eyebrow">HOZZÁFÉRÉS</span><h3>Regisztrációs kérelmek <span id="pendingCount" class="count"></span></h3></div><button class="subtle" id="refreshRequests">Frissítés ↻</button></div><p class="muted">A jóváhagyáshoz válassz rangot. A függő fiókok nem férnek hozzá a panelhez.</p><div class="table-wrap"><table><thead><tr><th>FELHASZNÁLÓ</th><th>JELENTKEZÉS IDEJE</th><th>ÁLLAPOT</th><th>MŰVELET</th></tr></thead><tbody id="requestsTable"></tbody></table></div></div></section>
+      <section id="auditPage" class="page hidden"><div class="panel"><span class="eyebrow">SECURITY LOG</span><h3>Adminisztrációs napló</h3><div id="auditList" class="audit-list"></div></div></section>
+      <footer>PROJECT-ALPHA <span>•</span> PRIVATE ADMIN SYSTEM <span>•</span> v2.0</footer>
+    </section>
+  </main>
+  <div id="toast" class="toast"></div>
+</body></html>

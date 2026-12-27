@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#10141d">
+  <title>Project-Alpha | Admin</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/login.js" defer></script>
+</head>
+<body>
+  <div class="noise"></div>
+  <main id="loginView" class="login-wrap">
+    <section class="login-card">
+      <div class="brand-mark">PA<span>✦</span></div>
+      <p class="eyebrow">PRIVATE ADMINISTRATION SYSTEM</p>
+      <h1>PROJECT-<em>ALPHA</em></h1>
+      <p class="muted">Zárt hozzáférésű adminisztrációs felület</p>
+      <form id="loginForm">
+        <label>Felhasználónév<input name="username" autocomplete="username" required></label>
+        <label>Jelszó<input name="password" type="password" autocomplete="current-password" required></label>
+        <button class="primary" type="submit">Belépés <span>↗</span></button>
+      </form>
+      <p id="loginError" class="error" role="alert"></p><a class="muted text-link" href="/register.html">Nincs még fiókod? Regisztráció</a>
+      <div class="login-foot"><span class="dot"></span> JÓVÁHAGYÁSHOZ KÖTÖTT HOZZÁFÉRÉS</div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast"></div></body></html>
