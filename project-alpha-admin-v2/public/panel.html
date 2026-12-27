@@ -2,35 +2,52 @@
 <html lang="hu">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#10141d">
+  <meta name="theme-color" content="#11131b">
   <title>Project-Alpha | Admin</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <div class="noise"></div>
   <main id="appView" class="shell">
     <aside class="sidebar">
-      <div class="brand"><div class="brand-mark small">PA<span>✦</span></div><div><b>PROJECT-ALPHA</b><small>ADMINISTRATION</small></div></div>
-      <div class="side-label">MENÜ</div>
-      <button class="nav active" data-page="dashboard">▦ <span>Áttekintés</span></button>
-      <button class="nav" data-page="users">♙ <span>Felhasználók</span></button>
-      <button class="nav hidden" data-page="requests">＋ <span>Regisztrációs kérelmek</span></button>
-      <button class="nav hidden" data-page="audit">≡ <span>Admin napló</span></button>
-      <div class="sidebar-bottom"><div class="online"></div> RENDSZER AKTÍV</div>
+      <div class="brand"><div class="brand-mark small" role="img" aria-label="Project-Alpha"></div><div><b>PROJECT-ALPHA</b><small>ADMIN PANEL</small></div></div>
+      <div class="side-label">KEZELŐFELÜLET</div>
+      <button class="nav active" data-page="dashboard"><i aria-hidden="true">▦</i><span>Áttekintés</span></button>
+      <button class="nav hidden" data-page="users"><i aria-hidden="true">♙</i><span>Felhasználók</span></button>
+      <button class="nav hidden" data-page="requests"><i aria-hidden="true">＋</i><span>Regisztrációs kérelmek</span><span id="requestBadge" class="nav-count hidden"></span></button>
+      <button class="nav hidden" data-page="permissions"><i aria-hidden="true">◇</i><span>Rangok és jogosultságok</span></button>
+      <button class="nav hidden" data-page="audit"><i aria-hidden="true">≡</i><span>Admin napló</span></button>
+      <div class="side-label secondary-label">FIÓK</div>
+      <button class="nav" data-page="profile"><i aria-hidden="true">⚙</i><span>Fiókbeállítások</span></button>
+      <div class="sidebar-bottom"><span class="online"></span> Rendszer aktív <span class="release">v3.0</span></div>
     </aside>
     <section class="main">
-      <header class="topbar"><div><span class="eyebrow">PROJECT-ALPHA / CONTROL CENTER</span><h2 id="pageTitle">Áttekintés</h2></div><div class="profile"><div class="avatar">PA</div><div><b id="profileName">—</b><small id="profileRole">—</small></div><button id="logoutBtn" class="logout">Kilépés ↗</button></div></header>
+      <header class="topbar"><div><span class="eyebrow">PROJECT-ALPHA</span><h2 id="pageTitle">Áttekintés</h2></div><div class="profile"><button type="button" class="avatar" id="profileAvatar" aria-label="Fiókbeállítások">PA</button><div class="profile-info"><b id="profileName">—</b><small id="profileRole">—</small></div><button id="logoutBtn" class="logout">Kilépés ↗</button></div></header>
       <section id="dashboardPage" class="page">
-        <div class="welcome"><div><span class="eyebrow">ÜDVÖZLÜNK A RENDSZERBEN</span><h1>Adminisztráció,<br><em>egyetlen helyen.</em></h1><p>A Project-Alpha privát kezelőfelülete.</p></div><div class="welcome-symbol">PA<span>✦</span></div></div>
-        <div class="stats"><article class="stat"><span>FELHASZNÁLÓK</span><strong id="userCount">—</strong><small>Jóváhagyott fiókok</small></article><article class="stat"><span>SAJÁT RANGOD</span><strong id="myRank">—</strong><small>Hozzáférési szinted</small></article><article class="stat"><span>HOZZÁFÉRÉS</span><strong class="green">AKTÍV</strong><small>Hitelesített munkamenet</small></article></div>
-        <div class="panel"><div class="panel-head"><div><span class="eyebrow">SYSTEM STATUS</span><h3>Rendszerinformációk</h3></div><span class="status">● ONLINE</span></div><p class="muted">A Project-Alpha felületéhez csak jóváhagyott, aktív fiókok férhetnek hozzá.</p></div>
+        <div class="welcome"><div><p class="eyebrow">ADMINISZTRÁCIÓ</p><h1>Üdvözlünk, <em id="welcomeName">—</em>!</h1><p id="welcomeDate"></p></div><div class="welcome-symbol" role="img" aria-label="Project-Alpha embléma"></div></div>
+        <div class="stats">
+          <article class="stat"><span>Saját rangod</span><strong id="myRank">—</strong><small>Hozzáférési szinted</small></article>
+          <article class="stat hidden" id="membersStat"><span>Aktív felhasználók</span><strong id="userCount">—</strong><small id="disabledCount">Letiltva: —</small></article>
+          <article class="stat hidden" id="pendingStat"><span>Függő kérelmek</span><strong id="dashboardPending">—</strong><button class="link-button" id="openRequests">Kérelmek megnyitása →</button></article>
+        </div>
+        <div class="panel hidden" id="rankPanel"><div class="panel-head"><h3>Aktív felhasználók rangonként</h3></div><div id="rankBars" class="rank-bars"></div></div>
+        <div class="panel"><div class="panel-head"><h3>Saját hozzáféréseid</h3><span class="status">● AKTÍV</span></div><div id="myPermissions" class="permission-chips"></div></div>
       </section>
-      <section id="usersPage" class="page hidden"><div class="panel"><div class="panel-head"><div><span class="eyebrow">ACCESS CONTROL</span><h3>Felhasználók kezelése</h3></div><button class="subtle" id="refreshUsers">Frissítés ↻</button></div><div class="table-wrap"><table><thead><tr><th>FELHASZNÁLÓ</th><th>RANG</th><th>ÁLLAPOT</th><th>MŰVELET</th></tr></thead><tbody id="usersTable"></tbody></table></div></div></section>
-      <section id="requestsPage" class="page hidden"><div class="panel"><div class="panel-head"><div><span class="eyebrow">HOZZÁFÉRÉS</span><h3>Regisztrációs kérelmek <span id="pendingCount" class="count"></span></h3></div><button class="subtle" id="refreshRequests">Frissítés ↻</button></div><p class="muted">A jóváhagyáshoz válassz rangot. A függő fiókok nem férnek hozzá a panelhez.</p><div class="table-wrap"><table><thead><tr><th>FELHASZNÁLÓ</th><th>JELENTKEZÉS IDEJE</th><th>ÁLLAPOT</th><th>MŰVELET</th></tr></thead><tbody id="requestsTable"></tbody></table></div></div></section>
-      <section id="auditPage" class="page hidden"><div class="panel"><span class="eyebrow">SECURITY LOG</span><h3>Adminisztrációs napló</h3><div id="auditList" class="audit-list"></div></div></section>
-      <footer>PROJECT-ALPHA <span>•</span> PRIVATE ADMIN SYSTEM <span>•</span> v2.0</footer>
+      <section id="usersPage" class="page hidden"><div class="panel"><div class="panel-head"><h3>Felhasználók</h3><button class="subtle" id="refreshUsers">Frissítés ↻</button></div><div class="filters"><input id="userSearch" placeholder="Keresés felhasználónév alapján" aria-label="Felhasználók keresése"><select id="userFilter" aria-label="Állapot szűrése"><option value="">Minden állapot</option><option value="active">Aktív</option><option value="disabled">Letiltva</option></select></div><div class="table-wrap"><table><thead><tr><th>Felhasználó</th><th>Rang</th><th>Állapot</th><th>Művelet</th></tr></thead><tbody id="usersTable"></tbody></table></div></div></section>
+      <section id="requestsPage" class="page hidden"><div class="panel"><div class="panel-head"><h3>Regisztrációs kérelmek <span id="pendingCount" class="count"></span></h3><button class="subtle" id="refreshRequests">Frissítés ↻</button></div><p class="muted">A jóváhagyás előtt válassz rangot.</p><div class="table-wrap"><table><thead><tr><th>Felhasználó</th><th>Jelentkezés ideje</th><th>Állapot</th><th>Művelet</th></tr></thead><tbody id="requestsTable"></tbody></table></div></div></section>
+      <section id="permissionsPage" class="page hidden">
+        <div class="panel"><div class="panel-head"><h3>Rangok és jogosultságok</h3><button class="subtle" id="refreshPermissions">Frissítés ↻</button></div>
+          <p class="muted">Válassz rangot és állítsd be hozzá a hozzáféréseket. A regisztrációk elbírálása és a jogosultságok módosítása kizárólag a Tulajdonos feladata marad.</p>
+          <div class="permission-layout"><div id="roleList" class="role-list" aria-label="Rangok"></div><div class="permission-editor"><h3 id="editedRole">—</h3><div id="permissionOptions"></div><p id="permissionHint" class="muted"></p><button class="primary" id="savePermissions" disabled>Jogosultságok mentése</button></div></div>
+        </div>
+      </section>
+      <section id="auditPage" class="page hidden"><div class="panel"><div class="panel-head"><h3>Adminisztrációs napló</h3><button class="subtle" id="refreshAudit">Frissítés ↻</button></div><div id="auditList" class="audit-list"></div></div></section>
+      <section id="profilePage" class="page hidden">
+        <div class="panel"><div class="panel-head"><h3>Saját fiók</h3></div><div class="profile-details"><div class="avatar large" id="accountAvatar">PA</div><div><h3 id="accountName">—</h3><span class="role-chip" id="accountRole">—</span><p class="muted" id="accountSince"></p></div></div></div>
+        <div class="panel password-panel"><h3>Jelszó módosítása</h3><p class="muted">Legalább 12 karakter. A mentés után újra be kell jelentkezned.</p><form id="passwordForm"><label>Jelenlegi jelszó<input name="currentPassword" type="password" autocomplete="current-password" required></label><label>Új jelszó<input name="newPassword" type="password" autocomplete="new-password" minlength="12" required></label><label>Új jelszó ismét<input name="repeat" type="password" autocomplete="new-password" minlength="12" required></label><button class="primary" type="submit">Jelszó módosítása</button></form></div>
+      </section>
+      <footer>PROJECT-ALPHA <span>•</span> v3.0</footer>
     </section>
   </main>
-  <div id="toast" class="toast"></div>
+  <div id="toast" class="toast" role="status"></div>
 </body></html>
