@@ -22,6 +22,43 @@ function cell(row,text){const td=node('td',text);row.append(td);return td}
 function statusCell(row,s){cell(row).append(node('span',statuses[s]||s,'pill '+(s==='active'?'':s==='pending'?'pending':'off')))}
 function empty(body,cols,msg){const row=node('tr'),td=cell(row,msg);td.colSpan=cols;body.append(row)}
 function updateBadge(n){const badge=$('#requestBadge');badge.textContent=n;badge.classList.toggle('hidden',!n)}
+let statusPanel, statusKeyBox, statusContent;
+function initServerStatus(){
+  if(statusPanel)return;
+  statusPanel=node('section',undefined,'panel');
+  statusPanel.id='serverStatusPanel';
+  const head=node('div',undefined,'panel-head'),title=node('h3','Szerver állapota');
+  head.append(title,button('Frissítés','',loadServerStatus));
+  statusContent=node('div');
+  statusPanel.append(head,statusContent);
+  $('#dashboardPage .stats').insertAdjacentElement('afterend',statusPanel);
+  if(isOwner()){
+    const actions=node('div',undefined,'action-group');
+    actions.append(button('Kapcsolati kulcs létrehozása','',async()=>{
+      if(!confirm('Új kapcsolati kulcs létrehozása? A korábbi kulcs érvénytelenné válik.'))return;
+      const d=await api('/api/server-status/key','POST');
+      statusKeyBox.replaceChildren();
+      const label=node('label','Egyszer megjelenő kapcsolati kulcs — csak a helyi állapotküldőnek add meg.');
+      const input=node('input');input.readOnly=true;input.value=d.token;input.setAttribute('aria-label','Kapcsolati kulcs');
+      const copy=button('Másolás','',async()=>{await navigator.clipboard.writeText(input.value);toast('Kulcs másolva.')});
+      label.append(input);statusKeyBox.append(label,copy,button('Elrejtés','',async()=>{statusKeyBox.replaceChildren()}));
+      await loadServerStatus();
+    }),button('Kapcsolat bontása','reject',async()=>{
+      if(!confirm('Biztosan bontod az állapotküldő kapcsolatát?'))return;
+      await api('/api/server-status/key','DELETE');statusKeyBox.replaceChildren();await loadServerStatus();
+    }));
+    statusKeyBox=node('div');
+    statusPanel.append(actions,statusKeyBox);
+  }
+}
+async function loadServerStatus(){
+  initServerStatus();
+  const d=await api('/api/server-status');
+  const status=node('span',d.online?'ONLINE':!d.configured?'NINCS CSATLAKOZTATVA':d.lastSeen?'NINCS FRISS ADAT':'KAPCSOLATRA VÁR','pill '+(d.online?'':'off'));
+  const summary=node('p','Online játékosok: '+(d.online?d.players+' / '+d.capacity:'—'));
+  const last=node('p',d.lastSeen?'Utolsó adat: '+fmt(d.lastSeen):'Még nem érkezett állapotadat.','muted');
+  statusContent.replaceChildren(status,summary,last);
+}
 async function loadDashboard(){
   const d=await api('/api/overview');
   $('#membersStat').classList.toggle('hidden',!d.counts);
@@ -36,6 +73,7 @@ async function loadDashboard(){
   const chips=$('#myPermissions');chips.replaceChildren();
   [...d.permissions.map(k=>permNames[k]),...(isOwner()?['Regisztrációk elbírálása','Jogosultságok beállítása']:[])].forEach(k=>chips.append(node('span',k,'role-chip')));
   if(!chips.children.length)chips.append(node('p','Saját fiók elérése','muted'));
+  await loadServerStatus();
 }
 async function loadUsers(){const d=await api('/api/users');usersCache=d.users;renderUsers()}
 function renderUsers(){
@@ -130,5 +168,6 @@ $('#logoutBtn').onclick=async()=>{try{await api('/api/logout','POST');location.r
   $('[data-page="users"]').classList.toggle('hidden',!can('users.view'));$('[data-page="audit"]').classList.toggle('hidden',!can('audit.view'));
   for(const page of ['requests','permissions'])$('[data-page="'+page+'"]').classList.toggle('hidden',!isOwner());
   await navigate('dashboard');
+  setInterval(()=>{if(activePage==='dashboard')loadServerStatus().catch(()=>{})},30000);
   if(isOwner())setInterval(async()=>{try{const d=await api('/api/overview');updateBadge(d.pending);if(activePage==='dashboard')$('#dashboardPending').textContent=d.pending}catch{}},30000);
 }catch(e){toast(e.message)}})();
