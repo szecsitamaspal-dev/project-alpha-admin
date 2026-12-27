@@ -86,6 +86,13 @@ async function start(){
   // Additive migration: the accounts, sessions and audit tables are untouched.
   await db.tx(q=>q('CREATE TABLE IF NOT EXISTS role_permissions (role TEXT PRIMARY KEY, permissions TEXT NOT NULL)'));
 
+  await db.tx(q=>q('CREATE TABLE IF NOT EXISTS server_status (id INTEGER PRIMARY KEY CHECK(id=1), token_hash TEXT NOT NULL, players INTEGER, capacity INTEGER, seen_at BIGINT)'));
+  const serverSnapshot=async q=>{
+    const row=(await q('SELECT players,capacity,seen_at FROM server_status WHERE id=1'))[0];
+    const last=row?.seen_at==null?null:Number(row.seen_at);
+    return {configured:!!row,lastSeen:last,online:last!==null&&Date.now()-last<180000,players:last!==null&&Date.now()-last<180000?Number(row.players):null,capacity:last!==null&&Date.now()-last<180000?Number(row.capacity):null};
+  };
+
   const existing=await db.tx(async q=>(await q("SELECT id FROM accounts WHERE role='Tulajdonos'"))[0]);
   if(!existing){
     const username=cleanName(process.env.OWNER_USERNAME), pass=process.env.OWNER_PASSWORD;
@@ -122,6 +129,22 @@ async function start(){
       }
       if(!p.startsWith('/api/'))fail(404,'Nem található.');
       const ip=req.socket.remoteAddress||'unknown'; // Do not trust client-provided forwarding headers.
+      // A separate, narrowly scoped machine-to-machine endpoint: no session or account access.
+      if(p==='/api/server-status/heartbeat'&&method==='POST'){
+        limit('heartbeat-ip:'+ip,120,60000);
+        const t=/^Bearer ([A-Za-z0-9_-]{43})$/.exec(req.headers.authorization||'')?.[1];
+        if(!t)fail(401,'Érvénytelen kapcsolati kulcs.');
+        if(!(req.headers['content-type']||'').toLowerCase().startsWith('application/json'))fail(415,'JSON kérés szükséges.');
+        const b=await body(req);
+        if(!Number.isInteger(b.players)||!Number.isInteger(b.capacity)||b.players<0||b.capacity<1||b.capacity>10000||b.players>b.capacity)fail(400,'Érvénytelen játékosszám.');
+        await db.tx(async q=>{
+          const row=(await q('SELECT token_hash,seen_at FROM server_status WHERE id=1'))[0];
+          if(!row||!crypto.timingSafeEqual(Buffer.from(row.token_hash,'hex'),Buffer.from(hash(t),'hex')))fail(401,'Érvénytelen kapcsolati kulcs.');
+          if(row.seen_at!==null&&Date.now()-Number(row.seen_at)<10000)fail(429,'Túl gyakori frissítés.');
+          await q('UPDATE server_status SET players=?,capacity=?,seen_at=? WHERE id=1',[b.players,b.capacity,Date.now()]);
+        });
+        return json(res,200,{ok:true});
+      }
       if(method!=='GET')protect(req);
       if(method==='POST'&&(p==='/api/login'||p==='/api/register')){
         const b=await body(req), username=cleanName(b.username);
@@ -157,6 +180,20 @@ async function start(){
         const u=await authenticated(q,req);
         const permissions=await permissionsFor(q,u.role);
         if(p==='/api/me'&&method==='GET')return {user:safe(u),roles:ROLES,permissions,canAudit:permissions.includes('audit.view')};
+        if(p==='/api/server-status'&&method==='GET')return serverSnapshot(q);
+        if(p==='/api/server-status/key'&&method==='POST'){
+          owner(u);limit('status-key:'+u.id,5,60000);
+          const token=random();
+          await q('INSERT INTO server_status(id,token_hash,players,capacity,seen_at) VALUES(1,?,NULL,NULL,NULL) ON CONFLICT(id) DO UPDATE SET token_hash=excluded.token_hash,players=NULL,capacity=NULL,seen_at=NULL',[hash(token)]);
+          await audit(q,u.username,'Szerver kapcsolati kulcs létrehozása','');
+          return {token};
+        }
+        if(p==='/api/server-status/key'&&method==='DELETE'){
+          owner(u);
+          await q('DELETE FROM server_status WHERE id=1');
+          await audit(q,u.username,'Szerverkapcsolat bontása','');
+          return {ok:true};
+        }
         if(p==='/api/overview'&&method==='GET'){
           const result={user:safe(u),permissions,counts:null,pending:null};
           if(permissions.includes('users.view')){
