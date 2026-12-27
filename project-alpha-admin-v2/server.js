@@ -7,6 +7,22 @@ const {openDB}=require('./db');
 const scrypt=promisify(crypto.scrypt);
 const ROLES=['Tulajdonos','Fejlesztő','Contributor','Director','Szuperadmin','Főadmin','Admin 5','Admin 4','Admin 3','Admin 2','Admin 1'];
 const assignable=ROLES.slice(1);
+const PERMISSIONS=[
+  {id:'users.view',label:'Felhasználók megtekintése',description:'A jóváhagyott és letiltott fiókok listája.'},
+  {id:'audit.view',label:'Admin napló megtekintése',description:'Az adminisztrációs műveletek naplója.'},
+  {id:'users.role',label:'Rang módosítása',description:'Csak saját rangnál alacsonyabb fiókok és rangok.'},
+  {id:'users.status',label:'Fiók letiltása és aktiválása',description:'Kizárólag saját rangnál alacsonyabb fiókok.'}
+];
+const ALL_PERMISSIONS=PERMISSIONS.map(p=>p.id);
+const defaultPermissions=role=>role==='Tulajdonos'?ALL_PERMISSIONS:ROLES.indexOf(role)<=4?['users.view','audit.view']:['users.view'];
+const lower=(actor,target)=>ROLES.indexOf(target)>ROLES.indexOf(actor);
+async function permissionsFor(q,role){
+  if(role==='Tulajdonos')return [...ALL_PERMISSIONS];
+  const row=(await q('SELECT permissions FROM role_permissions WHERE role=?',[role]))[0];
+  return row?JSON.parse(row.permissions).filter(p=>ALL_PERMISSIONS.includes(p)):defaultPermissions(role);
+}
+const requirePermission=(perms,key)=>{if(!perms.includes(key))fail(403,'Nincs jogosultságod ehhez a művelethez.')};
+
 const prod=process.env.NODE_ENV==='production'||!!process.env.RENDER;
 const port=Number(process.env.PORT||3000);
 const origin=new URL(process.env.APP_ORIGIN||process.env.RENDER_EXTERNAL_URL||'http://localhost:'+port).origin;
@@ -67,6 +83,9 @@ function sendFile(res,file){
 }
 async function start(){
   const db=await openDB();
+  // Additive migration: the accounts, sessions and audit tables are untouched.
+  await db.tx(q=>q('CREATE TABLE IF NOT EXISTS role_permissions (role TEXT PRIMARY KEY, permissions TEXT NOT NULL)'));
+
   const existing=await db.tx(async q=>(await q("SELECT id FROM accounts WHERE role='Tulajdonos'"))[0]);
   if(!existing){
     const username=cleanName(process.env.OWNER_USERNAME), pass=process.env.OWNER_PASSWORD;
@@ -136,11 +155,48 @@ async function start(){
       const b=method==='GET'?{}:await body(req);
       const result=await db.tx(async q=>{
         const u=await authenticated(q,req);
-        if(p==='/api/me'&&method==='GET')return {user:safe(u),roles:ROLES,canAudit:ROLES.indexOf(u.role)<=4};
+        const permissions=await permissionsFor(q,u.role);
+        if(p==='/api/me'&&method==='GET')return {user:safe(u),roles:ROLES,permissions,canAudit:permissions.includes('audit.view')};
+        if(p==='/api/overview'&&method==='GET'){
+          const result={user:safe(u),permissions,counts:null,pending:null};
+          if(permissions.includes('users.view')){
+            const rows=await q("SELECT status, COUNT(*) AS count FROM accounts WHERE status IN ('active','disabled') GROUP BY status");
+            result.counts={active:0,disabled:0};
+            for(const r of rows)result.counts[r.status]=Number(r.count);
+            const ranks=await q("SELECT role, COUNT(*) AS count FROM accounts WHERE status='active' GROUP BY role");
+            result.ranks=ROLES.map(role=>({role,count:Number(ranks.find(r=>r.role===role)?.count||0)}));
+          }
+          if(u.role==='Tulajdonos') result.pending=Number((await q("SELECT COUNT(*) AS count FROM accounts WHERE status='pending'"))[0].count);
+          return result;
+        }
+        if(p==='/api/permissions'&&method==='GET'){
+          owner(u);const matrix={};for(const role of ROLES)matrix[role]=await permissionsFor(q,role);
+          return {catalog:PERMISSIONS,roles:ROLES,matrix};
+        }
+        if(p==='/api/permissions'&&method==='PATCH'){
+          owner(u);
+          if(!assignable.includes(b.role)||!Array.isArray(b.permissions)||b.permissions.some(value=>!ALL_PERMISSIONS.includes(value)))fail(400,'Érvénytelen rang vagy jogosultság.');
+          const values=ALL_PERMISSIONS.filter(key=>b.permissions.includes(key));
+          if((values.includes('users.role')||values.includes('users.status'))&&!values.includes('users.view'))fail(400,'Felhasználókezeléshez a lista megtekintése is szükséges.');
+          await q('INSERT INTO role_permissions(role,permissions) VALUES(?,?) ON CONFLICT(role) DO UPDATE SET permissions=excluded.permissions',[b.role,JSON.stringify(values)]);
+          await audit(q,u.username,'Jogosultság módosítása',b.role+' · '+(values.join(', ')||'Nincs'));
+          return {ok:true,permissions:values};
+        }
+        if(p==='/api/password'&&method==='POST'){
+          limit('password:'+u.id,6,15*60*1000);
+          if(typeof b.currentPassword!=='string'||Buffer.byteLength(b.currentPassword)>256||!validPass(b.newPassword))fail(400,'Az új jelszó legalább 12 karakter legyen.');
+          if(!await limitedHash(()=>verify(b.currentPassword,u.password_hash)))fail(400,'A jelenlegi jelszó hibás.');
+          if(b.currentPassword===b.newPassword)fail(400,'Válassz eltérő jelszót.');
+          await q('UPDATE accounts SET password_hash=? WHERE id=?',[await limitedHash(()=>passwordHash(b.newPassword)),u.id]);
+          await q('DELETE FROM sessions WHERE account_id=?',[u.id]);
+          await audit(q,u.username,'Jelszó módosítása','');
+          return {ok:true};
+        }
         if(p==='/api/logout'&&method==='POST'){
           await q('DELETE FROM sessions WHERE token_hash=?',[hash(tokenOf(req))]);await audit(q,u.username,'Kijelentkezés','');return {ok:true};
         }
         if(p==='/api/users'&&method==='GET'){
+          requirePermission(permissions,'users.view');
           const rows=await q("SELECT id,username,role,status,created_at FROM accounts WHERE status IN ('active','disabled') ORDER BY created_at");
           return {users:rows.map(safe)};
         }
@@ -148,13 +204,17 @@ async function start(){
           owner(u);return {requests:(await q("SELECT id,username,status,created_at FROM accounts WHERE status IN ('pending','rejected') ORDER BY created_at DESC")).map(safe)};
         }
         if(p==='/api/audit'&&method==='GET'){
-          if(ROLES.indexOf(u.role)>4)fail(403,'Nincs jogosultságod.');
+          requirePermission(permissions,'audit.view');
           const sql='SELECT actor,action,target,created_at FROM audit';
           return {entries:await q(u.role==='Tulajdonos'?sql+' ORDER BY created_at DESC LIMIT 200':sql+" WHERE action NOT IN ('Regisztrációs kérelem','Regisztráció elutasítása') ORDER BY created_at DESC LIMIT 200")};
         }
         const m=p.match(/^\/api\/(requests|users)\/([a-f0-9-]{36})$/);
         if(m&&method==='PATCH'){
-          owner(u);
+          if(m[1]==='requests')owner(u);
+          else{
+            requirePermission(permissions,'users.view');
+            requirePermission(permissions,b.action==='role'?'users.role':'users.status');
+          }
           const target=(await q('SELECT * FROM accounts WHERE id=?',[m[2]]))[0];
           if(!target)fail(404,'Nem található.');
           if(target.role==='Tulajdonos'||target.id===u.id)fail(403,'A Tulajdonos fiókja védett.');
@@ -169,7 +229,10 @@ async function start(){
             }else fail(400,'Érvénytelen művelet vagy rang.');
           }else{
             if(!['active','disabled'].includes(target.status))fail(409,'A fiókot először jóvá kell hagyni.');
+            if(!lower(u.role,target.role))fail(403,'Csak a saját rangodnál alacsonyabb fiókot módosíthatod.');
             if(b.action==='role'&&assignable.includes(b.role)){
+              if(!lower(u.role,b.role))fail(403,'Csak saját rangodnál alacsonyabb rangot adhatsz.');
+              if(u.role!=='Tulajdonos'&&(await permissionsFor(q,b.role)).some(key=>!permissions.includes(key)))fail(403,'Nem adhatsz olyan jogosultságot, amellyel nem rendelkezel.');
               await q('UPDATE accounts SET role=? WHERE id=?',[b.role,target.id]);
               await audit(q,u.username,'Rangmódosítás',target.username+' · '+target.role+' → '+b.role);
             }else if(b.action==='disable'||b.action==='enable'){
@@ -182,7 +245,7 @@ async function start(){
         }
         fail(404,'Nem található.');
       });
-      if(p==='/api/logout')setCookie(res,'',0);
+      if(p==='/api/logout'||p==='/api/password')setCookie(res,'',0);
       return json(res,200,result);
     }catch(e){if(!e.status)console.error('Szerverhiba:',e.code||e.name);if(!res.headersSent)json(res,e.status||500,{error:e.status?e.message:'Belső szerverhiba.'});else res.end()}
   });
