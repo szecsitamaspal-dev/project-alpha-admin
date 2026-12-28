@@ -24,15 +24,90 @@ function cell(row,text){const td=node('td',text);row.append(td);return td}
 function statusCell(row,s){cell(row).append(node('span',statuses[s]||s,'pill '+(s==='active'?'':s==='pending'?'pending':'off')))}
 function empty(body,cols,msg){const row=node('tr'),td=cell(row,msg);td.colSpan=cols;body.append(row)}
 function updateBadge(n){const badge=$('#requestBadge');badge.textContent=n;badge.classList.toggle('hidden',!n)}
-let statusPanel, statusKeyBox, statusContent;
+const chartStates=new WeakMap();
+function updateStatusChart(container,d){
+  if(!container)return;
+  let state=chartStates.get(container);
+  if(!state){
+    const wrapper=node('section',undefined,'status-chart');
+    const header=node('div',undefined,'status-chart-header');
+    const title=node('div');title.append(node('h4','Játékosszám'),node('small','Elmúlt 60 perc','muted'));
+    const legend=node('div',undefined,'status-chart-legend');
+    legend.append(node('span','Online játékosok','chart-online'),node('span','Férőhely','chart-capacity'));
+    header.append(title,legend);
+    const plot=node('div',undefined,'status-chart-plot'),canvas=node('canvas');
+    canvas.setAttribute('role','img');plot.append(canvas);
+    const detail=node('div',undefined,'status-chart-foot muted');
+    wrapper.append(header,plot,detail);container.append(wrapper);
+    state={wrapper,canvas,plot,detail,data:d};
+    chartStates.set(container,state);
+    state.observer=new ResizeObserver(()=>paintStatusChart(state));
+    state.observer.observe(plot);
+  }
+  state.data=d;paintStatusChart(state);
+}
+function paintStatusChart(state){
+  const {canvas,plot,detail,data:d}=state;
+  const w=Math.round(plot.clientWidth),h=w<440?176:216;
+  if(w<90)return;
+  const ratio=Math.min(2,window.devicePixelRatio||1);
+  canvas.width=w*ratio;canvas.height=h*ratio;
+  const c=canvas.getContext('2d');c.scale(ratio,ratio);
+  const end=Number(d.asOf)||Date.now(),start=end-3600000;
+  let points=Array.isArray(d.history)?d.history.filter(p=>Number.isFinite(p.time)&&p.time>=start&&p.time<=end&&Number.isFinite(p.players)&&Number.isFinite(p.capacity)):[];
+  if(!points.length&&d.online&&d.lastSeen&&d.lastSeen>=start)points=[{time:d.lastSeen,players:d.players,capacity:d.capacity}];
+  points.sort((a,b)=>a.time-b.time);
+  const rawMax=Math.max(1,...points.map(p=>p.capacity));
+  const step=Math.max(1,Math.ceil(rawMax/4)),max=step*4;
+  const left=w<360?31:39,right=10,top=10,bottom=h-27,pw=w-left-right,ph=bottom-top;
+  const X=t=>left+(t-start)/3600000*pw,Y=v=>bottom-v/max*ph;
+  c.font='11px system-ui, sans-serif';c.lineWidth=1;c.textBaseline='middle';
+  for(let i=0;i<=4;i++){
+    const v=i*step,y=Y(v);c.strokeStyle='rgba(185,168,139,.16)';c.beginPath();c.moveTo(left,y);c.lineTo(w-right,y);c.stroke();
+    c.fillStyle='#a4a3ab';c.textAlign='right';c.fillText(String(v),left-7,y);
+  }
+  const timeFmt=new Intl.DateTimeFormat('hu-HU',{hour:'2-digit',minute:'2-digit'});
+  for(let i=0;i<=4;i++){
+    if(w<350&&i%2)continue;
+    const t=start+900000*i,x=X(t);c.fillStyle='#a4a3ab';c.textAlign=i===0?'left':i===4?'right':'center';c.fillText(timeFmt.format(t),x,bottom+15);
+  }
+  if(!points.length){
+    c.fillStyle='#c2bdaf';c.font='12px system-ui,sans-serif';c.textAlign='center';c.fillText('Még nincs állapotadat',left+pw/2,top+ph/2);
+    detail.textContent='Az első szerverjelzés után megjelenik az adat.';
+    canvas.setAttribute('aria-label','Játékosszám diagram, még nincs adat.');return;
+  }
+  // Missing heartbeats remain gaps rather than invented zero values.
+  const groups=[];let group=[];
+  for(const p of points){if(group.length&&p.time-group[group.length-1].time>180000){groups.push(group);group=[]}group.push(p)}
+  if(group.length)groups.push(group);
+  const draw=(key,color,fill,dashed)=>{
+    for(const g of groups){
+      if(fill&&g.length>1){
+        const gradient=c.createLinearGradient(0,top,0,bottom);gradient.addColorStop(0,'rgba(226,177,89,.30)');gradient.addColorStop(1,'rgba(226,177,89,.02)');
+        c.beginPath();c.moveTo(X(g[0].time),bottom);
+        for(const p of g)c.lineTo(X(p.time),Y(p[key]));
+        c.lineTo(X(g[g.length-1].time),bottom);c.closePath();c.fillStyle=gradient;c.fill();
+      }
+      c.beginPath();c.strokeStyle=color;c.lineWidth=2;c.lineJoin='round';c.lineCap='round';c.setLineDash(dashed?[5,4]:[]);
+      g.forEach((p,i)=>{if(i)c.lineTo(X(p.time),Y(p[key]));else c.moveTo(X(p.time),Y(p[key]))});c.stroke();c.setLineDash([]);
+      if(g.length===1){c.beginPath();c.arc(X(g[0].time),Y(g[0][key]),3,0,Math.PI*2);c.fillStyle=color;c.fill()}
+    }
+  };
+  draw('players','#e7b961',true,false);draw('capacity','#68ccd0',false,true);
+  const latest=points[points.length-1];
+  detail.textContent=points.length+' mérés · Csúcs: '+Math.max(...points.map(p=>p.players))+' játékos'+(!d.online?' · Nincs friss adat':'');
+  canvas.setAttribute('aria-label','Játékosszám az elmúlt 60 percben. Utolsó mérés: '+latest.players+' játékos, '+latest.capacity+' férőhely. '+detail.textContent);
+}
+
+let statusPanel, statusKeyBox, statusContent, statusChartHost;
 function initServerStatus(){
   if(statusPanel)return;
   statusPanel=node('section',undefined,'panel');
   statusPanel.id='serverStatusPanel';
   const head=node('div',undefined,'panel-head'),title=node('h3','Szerver állapota');
   head.append(title,button('Frissítés','',loadServerStatus));
-  statusContent=node('div');
-  statusPanel.append(head,statusContent);
+  statusContent=node('div');statusChartHost=node('div');
+  statusPanel.append(head,statusContent,statusChartHost);
   $('#dashboardPage .stats').insertAdjacentElement('afterend',statusPanel);
   if(isOwner()){
     const actions=node('div',undefined,'action-group');
@@ -60,6 +135,7 @@ async function loadServerStatus(){
   const summary=node('p','Online játékosok: '+(d.online?d.players+' / '+d.capacity:'—'));
   const last=node('p',d.lastSeen?'Utolsó adat: '+fmt(d.lastSeen):'Még nem érkezett állapotadat.','muted');
   statusContent.replaceChildren(status,summary,last);
+  updateStatusChart(statusChartHost,d);
 }
 async function loadDashboard(){
   const d=await api('/api/overview');
@@ -155,6 +231,9 @@ function renderUCPStatus(d){
   $('#ucpPlayers').textContent=playerCount;$('#ucpServerPlayers').textContent=playerCount;
   $('#ucpStatus').textContent=label;$('#ucpStatus').className='pill '+(d.online?'':'pending');
   $('#ucpServerLabel').textContent=label;$('#ucpSeen').textContent=d.lastSeen?fmt(d.lastSeen):'Még nincs adat';
+  let host=$('#ucpChartHost');
+  if(!host){host=node('div');host.id='ucpChartHost';$('#ucpRefresh').insertAdjacentElement('beforebegin',host)}
+  updateStatusChart(host,d);
 }
 async function loadUCP(){
   const d=await api('/api/ucp'),u=d.user;
