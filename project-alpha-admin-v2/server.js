@@ -104,6 +104,31 @@ async function start(){
       await audit(q,'system','Tulajdonosi fiók létrehozása',username);
     });
   }
+  // Owner recovery is only initiated via the authenticated hosting control plane.
+  // Never expose a web reset endpoint or persist the temporary plaintext password.
+  await db.tx(q=>q('CREATE TABLE IF NOT EXISTS owner_reset_events (reset_id TEXT PRIMARY KEY, created_at TEXT NOT NULL)'));
+  const resetId=process.env.OWNER_RESET_ID;
+  const resetPassword=process.env.OWNER_RESET_PASSWORD;
+  if(resetId||resetPassword){
+    if(!resetId||!/^[a-zA-Z0-9_-]{8,100}$/.test(resetId)||!validPass(resetPassword)||resetPassword==='ChangeThisPassword123!'){
+      console.warn('Tulajdonosi visszaállítás kihagyva: hiányos vagy érvénytelen beállítás.');
+    }else{
+      await db.tx(async q=>{
+        if((await q('SELECT reset_id FROM owner_reset_events WHERE reset_id=?',[resetId])).length)return;
+        const account=(await q("SELECT id,username FROM accounts WHERE role='Tulajdonos' AND status='active'"))[0];
+        if(!account||!existing||account.id!==existing.id||account.username!==cleanName(process.env.OWNER_USERNAME)){
+          console.warn('Tulajdonosi visszaállítás kihagyva: a meglévő tulajdonosi fiók nem egyezik.');
+          return;
+        }
+        await q('UPDATE accounts SET password_hash=? WHERE id=?',[await passwordHash(resetPassword),account.id]);
+        await q('DELETE FROM sessions WHERE account_id=?',[account.id]);
+        await q('INSERT INTO owner_reset_events(reset_id,created_at) VALUES(?,?)',[resetId,now()]);
+        await audit(q,'system','Tulajdonosi jelszó visszaállítása',account.username);
+        console.log('Tulajdonosi jelszó visszaállítva. Távolítsd el az OWNER_RESET_ID és OWNER_RESET_PASSWORD változókat.');
+      });
+    }
+  }
+  delete process.env.OWNER_RESET_PASSWORD;
   const dummy=await passwordHash(random());
   async function authenticated(q,req){
     const token=tokenOf(req);if(!token)fail(401,'Bejelentkezés szükséges.');
