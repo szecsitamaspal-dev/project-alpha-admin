@@ -149,3 +149,18 @@ footer{padding:20px 0 24px;color:var(--muted);font-size:10px;letter-spacing:.5px
 #ucpMemberCount{white-space:nowrap}
 @media(max-width:850px){.ucp-grid{grid-template-columns:1fr}.ucp-metrics{grid-template-columns:1fr}.ucp-welcome{min-height:108px;padding:16px}}
 @media(max-width:750px){.mode-switch{margin:0}.ucp-logo{width:58px;height:58px}.ucp-detail{font-size:12px}}
+
+/* Live server chart — Project-Alpha */
+.status-chart{margin-top:16px;padding:14px 14px 10px;background:#15171e;border:1px solid #363138;border-radius:8px;min-width:0}
+.status-chart-header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.status-chart-header h4{font-size:14px;font-weight:650;margin:0 0 3px;color:#e8e4da}
+.status-chart-header small{font-size:11px}
+.status-chart-legend{display:flex;gap:13px;flex-wrap:wrap;align-items:center;font-size:11px;color:#c2bdaf}
+.status-chart-legend span{display:inline-flex;align-items:center;gap:5px}
+.status-chart-legend span::before{content:"";width:13px;height:2px;background:#e7b961;display:inline-block}
+.status-chart-legend .chart-capacity::before{background:none;border-top:2px dashed #68ccd0}
+.status-chart-plot{width:100%;min-width:0;overflow:hidden}
+.status-chart-plot canvas{display:block;width:100%;height:auto;max-height:216px}
+.status-chart-foot{font-size:11px;margin:6px 0 0}
+#ucpChartHost .status-chart{margin-top:12px}
+@media(max-width:500px){.status-chart{padding:10px}.status-chart-legend{gap:9px}}
