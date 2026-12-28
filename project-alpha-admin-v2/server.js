@@ -90,10 +90,18 @@ async function start(){
   await db.tx(q=>q('CREATE TABLE IF NOT EXISTS role_permissions (role TEXT PRIMARY KEY, permissions TEXT NOT NULL)'));
 
   await db.tx(q=>q('CREATE TABLE IF NOT EXISTS server_status (id INTEGER PRIMARY KEY CHECK(id=1), token_hash TEXT NOT NULL, players INTEGER, capacity INTEGER, seen_at BIGINT)'));
+  // Persist genuine heartbeat samples only; retain one day of aggregate numbers.
+  await db.tx(async q=>{
+    await q('CREATE TABLE IF NOT EXISTS server_status_history (seen_at BIGINT PRIMARY KEY, players INTEGER NOT NULL, capacity INTEGER NOT NULL)');
+    await q('INSERT INTO server_status_history(seen_at,players,capacity) SELECT seen_at,players,capacity FROM server_status WHERE id=1 AND seen_at>=? AND players IS NOT NULL AND capacity IS NOT NULL ON CONFLICT(seen_at) DO NOTHING',[Date.now()-86400000]);
+    await q('DELETE FROM server_status_history WHERE seen_at<?',[Date.now()-86400000]);
+  });
   const serverSnapshot=async q=>{
     const row=(await q('SELECT players,capacity,seen_at FROM server_status WHERE id=1'))[0];
-    const last=row?.seen_at==null?null:Number(row.seen_at);
-    return {configured:!!row,lastSeen:last,online:last!==null&&Date.now()-last<180000,players:last!==null&&Date.now()-last<180000?Number(row.players):null,capacity:last!==null&&Date.now()-last<180000?Number(row.capacity):null};
+    const last=row?.seen_at==null?null:Number(row.seen_at), asOf=Date.now();
+    const online=last!==null&&asOf-last<180000;
+    const points=row?await q('SELECT seen_at,players,capacity FROM server_status_history WHERE seen_at>=? AND seen_at<=? ORDER BY seen_at ASC',[asOf-3600000,asOf]):[];
+    return {configured:!!row,lastSeen:last,online,players:online?Number(row.players):null,capacity:online?Number(row.capacity):null,asOf,history:points.map(p=>({time:Number(p.seen_at),players:Number(p.players),capacity:Number(p.capacity)}))};
   };
 
   // Ordinary UCP accounts have a separate credential/session namespace. A rollback to old
@@ -213,7 +221,10 @@ async function start(){
           const row=(await q('SELECT token_hash,seen_at FROM server_status WHERE id=1'))[0];
           if(!row||!crypto.timingSafeEqual(Buffer.from(row.token_hash,'hex'),Buffer.from(hash(t),'hex')))fail(401,'Érvénytelen kapcsolati kulcs.');
           if(row.seen_at!==null&&Date.now()-Number(row.seen_at)<10000)fail(429,'Túl gyakori frissítés.');
-          await q('UPDATE server_status SET players=?,capacity=?,seen_at=? WHERE id=1',[b.players,b.capacity,Date.now()]);
+          const seen=Date.now();
+          await q('UPDATE server_status SET players=?,capacity=?,seen_at=? WHERE id=1',[b.players,b.capacity,seen]);
+          await q('INSERT INTO server_status_history(seen_at,players,capacity) VALUES(?,?,?)',[seen,b.players,b.capacity]);
+          await q('DELETE FROM server_status_history WHERE seen_at<?',[seen-86400000]);
         });
         return json(res,200,{ok:true});
       }
@@ -267,12 +278,14 @@ async function start(){
           owner(u);limit('status-key:'+u.id,5,60000);
           const token=random();
           await q('INSERT INTO server_status(id,token_hash,players,capacity,seen_at) VALUES(1,?,NULL,NULL,NULL) ON CONFLICT(id) DO UPDATE SET token_hash=excluded.token_hash,players=NULL,capacity=NULL,seen_at=NULL',[hash(token)]);
+          await q('DELETE FROM server_status_history');
           await audit(q,u.username,'Szerver kapcsolati kulcs létrehozása','');
           return {token};
         }
         if(p==='/api/server-status/key'&&method==='DELETE'){
           owner(u);
           await q('DELETE FROM server_status WHERE id=1');
+          await q('DELETE FROM server_status_history');
           await audit(q,u.username,'Szerverkapcsolat bontása','');
           return {ok:true};
         }
