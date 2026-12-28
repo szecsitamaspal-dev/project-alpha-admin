@@ -124,3 +124,28 @@ footer{padding:20px 0 24px;color:var(--muted);font-size:10px;letter-spacing:.5px
 #serverStatusPanel .action-group{margin-top:12px}
 #serverStatusPanel input{margin:8px 0}
 #serverStatusPanel .pill{display:inline-block}
+
+/* UCP – shared Project-Alpha design */
+.mode-switch{text-decoration:none;margin-top:22px;border:1px solid #55462d;color:var(--accent2)}
+.mode-switch:hover{border-color:var(--accent);color:var(--accent2)}
+.ucp-welcome{display:flex;justify-content:space-between;align-items:center;padding:20px 24px;margin-bottom:16px;min-height:130px;border:1px solid var(--line);border-radius:8px;background:linear-gradient(110deg,#24211b,#18191f 70%)}
+.ucp-welcome h1{font-size:clamp(23px,3vw,31px);letter-spacing:-.6px;margin:0 0 7px;line-height:1.28}
+.ucp-welcome h1 em{font-style:normal;color:var(--accent2)}
+.ucp-welcome p{margin:0}
+.ucp-logo{background:var(--logo) center 37%/183% no-repeat;width:76px;height:76px;border-radius:12px;flex-shrink:0;margin-left:12px}
+.ucp-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.ucp-metrics .stat strong{font-size:22px;min-height:0}
+.ucp-metrics .stat .ucp-active{color:var(--green)}
+.ucp-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:16px;align-items:start}
+.ucp-grid>.panel{margin:0;min-width:0}
+.ucp-wide{grid-column:1/-1}
+.ucp-account .profile-details{margin:18px 0 20px}
+.ucp-account .avatar.large{width:58px;height:58px;font-size:19px}
+.ucp-detail{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--line);font-size:13px}
+.ucp-detail span{color:var(--muted)}
+.ucp-detail b{font-weight:550;text-align:right;overflow-wrap:anywhere}
+.ucp-grid .subtle{margin-top:15px}
+.ucp-empty{padding:30px}
+#ucpMemberCount{white-space:nowrap}
+@media(max-width:850px){.ucp-grid{grid-template-columns:1fr}.ucp-metrics{grid-template-columns:1fr}.ucp-welcome{min-height:108px;padding:16px}}
+@media(max-width:750px){.mode-switch{margin:0}.ucp-logo{width:58px;height:58px}.ucp-detail{font-size:12px}}
