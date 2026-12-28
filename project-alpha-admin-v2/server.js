@@ -145,6 +145,32 @@ async function start(){
       await audit(q,'system','Tulajdonosi fiók létrehozása',username);
     });
   }
+  // One-shot owner recovery: only the hosting operator can set these variables.
+  // Distinct from legacy recovery settings, so stale values cannot trigger a reset.
+  const resetId=process.env.PA_OWNER_RESET_ID;
+  const resetPassword=process.env.PA_OWNER_RESET_PASSWORD;
+  delete process.env.PA_OWNER_RESET_PASSWORD;
+  if(resetId||resetPassword){
+    if(!/^[a-zA-Z0-9_-]{12,100}$/.test(resetId||'')||!validPass(resetPassword)||resetPassword==='ChangeThisPassword123!'){
+      console.warn('Owner recovery skipped: invalid or incomplete configuration.');
+    }else{
+      const changed=await db.tx(async q=>{
+        await q('CREATE TABLE IF NOT EXISTS owner_reset_events (reset_id TEXT PRIMARY KEY, created_at TEXT NOT NULL)');
+        if((await q('SELECT reset_id FROM owner_reset_events WHERE reset_id=?',[resetId])).length)return false;
+        const account=(await q("SELECT id,username FROM accounts WHERE role='Tulajdonos' AND status='active'"))[0];
+        if(!existing||!account||account.id!==existing.id||account.username!==cleanName(process.env.OWNER_USERNAME)){
+          console.warn('Owner recovery skipped: existing owner does not match configuration.');
+          return false;
+        }
+        await q('UPDATE accounts SET password_hash=? WHERE id=?',[await passwordHash(resetPassword),account.id]);
+        await revokeSessions(q,account.id);
+        await q('INSERT INTO owner_reset_events(reset_id,created_at) VALUES(?,?)',[resetId,now()]);
+        await audit(q,'system','Tulajdonosi jelszó visszaállítása',account.username);
+        return true;
+      });
+      if(changed)console.log('Owner password reset completed. Remove PA_OWNER_RESET_ID and PA_OWNER_RESET_PASSWORD from hosting settings.');
+    }
+  }
   const dummy=await passwordHash(random());
   async function authenticated(q,req){
     const token=tokenOf(req);if(!token)fail(401,'Bejelentkezés szükséges.');
