@@ -10,24 +10,43 @@
 <body>
   <main id="appView" class="shell">
     <aside class="sidebar">
-      <div class="brand"><div class="brand-mark small" role="img" aria-label="Project-Alpha"></div><div><b>PROJECT-ALPHA</b><small>ADMIN PANEL</small></div></div>
-      <div class="side-label">KEZELŐFELÜLET</div>
-      <button class="nav active" data-page="dashboard"><i aria-hidden="true">▦</i><span>Áttekintés</span></button>
-      <button class="nav hidden" data-page="users"><i aria-hidden="true">♙</i><span>Felhasználók</span></button>
-      <button class="nav hidden" data-page="requests"><i aria-hidden="true">＋</i><span>Regisztrációs kérelmek</span><span id="requestBadge" class="nav-count hidden"></span></button>
-      <button class="nav hidden" data-page="permissions"><i aria-hidden="true">◇</i><span>Rangok és jogosultságok</span></button>
-      <button class="nav hidden" data-page="audit"><i aria-hidden="true">≡</i><span>Admin napló</span></button>
+      <div class="brand"><div class="brand-mark small" role="img" aria-label="Project-Alpha"></div><div><b>PROJECT-ALPHA</b><small id="brandMode">USER CONTROL PANEL</small></div></div>
+      <div class="side-label" id="navSection">KEZELŐFELÜLET</div>
+      <button class="nav hidden" data-ucp data-page="ucpHome"><i aria-hidden="true">▦</i><span>Áttekintés</span></button>
+      <button class="nav hidden" data-ucp data-page="characters"><i aria-hidden="true">♙</i><span>Karaktereim</span></button>
+      <button class="nav hidden" data-ucp data-page="statistics"><i aria-hidden="true">≡</i><span>Saját statisztikák</span></button>
+      <button class="nav hidden" data-acp data-page="dashboard"><i aria-hidden="true">▦</i><span>Áttekintés</span></button>
+      <button class="nav hidden" data-acp data-page="users"><i aria-hidden="true">♙</i><span>Felhasználók</span></button>
+      <button class="nav hidden" data-acp data-page="requests"><i aria-hidden="true">＋</i><span>Regisztrációs kérelmek</span><span id="requestBadge" class="nav-count hidden"></span></button>
+      <button class="nav hidden" data-acp data-page="permissions"><i aria-hidden="true">◇</i><span>Rangok és jogosultságok</span></button>
+      <button class="nav hidden" data-acp data-page="audit"><i aria-hidden="true">≡</i><span>Admin napló</span></button>
       <div class="side-label secondary-label">FIÓK</div>
       <button class="nav" data-page="profile"><i aria-hidden="true">⚙</i><span>Fiókbeállítások</span></button>
-      <div class="sidebar-bottom"><span class="online"></span> Rendszer aktív <span class="release">v3.0</span></div>
+      <a id="modeSwitch" class="nav mode-switch hidden" href="/acp"><i aria-hidden="true">↗</i><span>Adminisztrátori panel</span></a>
+      <div class="sidebar-bottom"><span class="online"></span> Rendszer aktív <span class="release">v4.0</span></div>
     </aside>
     <section class="main">
       <header class="topbar"><div><span class="eyebrow">PROJECT-ALPHA</span><h2 id="pageTitle">Áttekintés</h2></div><div class="profile"><button type="button" class="avatar" id="profileAvatar" aria-label="Fiókbeállítások">PA</button><div class="profile-info"><b id="profileName">—</b><small id="profileRole">—</small></div><button id="logoutBtn" class="logout">Kilépés ↗</button></div></header>
-      <section id="dashboardPage" class="page">
+      <section id="ucpHomePage" class="page hidden">
+        <div class="ucp-welcome"><div><h1>Üdvözlünk, <em id="ucpName">—</em>!</h1><p class="muted" id="ucpDate"></p></div><div class="ucp-logo" role="img" aria-label="Project-Alpha embléma"></div></div>
+        <div class="ucp-metrics">
+          <article class="stat"><span>Fiókállapot</span><strong class="ucp-active">Aktív</strong><small>Jóváhagyott hozzáférés</small></article>
+          <article class="stat"><span>Hozzáférési szint</span><strong id="ucpRole">—</strong><small>Project-Alpha fiók</small></article>
+          <article class="stat"><span>Online játékosok</span><strong id="ucpPlayers">—</strong><small id="ucpServerLabel">Adatok betöltése…</small></article>
+        </div>
+        <div class="ucp-grid">
+          <section class="panel ucp-account"><div class="panel-head"><h3>Saját profil</h3></div><div class="profile-details"><div class="avatar large" id="ucpAvatar">PA</div><div><h3 id="ucpUsername">—</h3><span class="role-chip" id="ucpProfileRole">—</span></div></div><div class="ucp-detail"><span>Fiók létrehozása</span><b id="ucpCreated">—</b></div><div class="ucp-detail"><span>Utolsó belépés</span><b id="ucpLastLogin">—</b></div><button class="subtle" data-go="profile">Fiókbeállítások →</button></section>
+          <section class="panel ucp-server"><div class="panel-head"><h3>Szerverállapot</h3><span id="ucpStatus" class="pill pending">—</span></div><div class="ucp-detail"><span>Játékosok</span><b id="ucpServerPlayers">—</b></div><div class="ucp-detail"><span>Utolsó állapotadat</span><b id="ucpSeen">—</b></div><button id="ucpRefresh" class="subtle">Frissítés ↻</button></section>
+          <section class="panel ucp-wide"><div class="panel-head"><h3>Karaktereim</h3><button class="link-button" data-go="characters">Megnyitás →</button></div><p class="muted">A karakteradatbázis még nincs összekapcsolva a weboldallal.</p></section>
+        </div>
+      </section>
+      <section id="charactersPage" class="page hidden"><div class="panel ucp-empty"><h3>Karaktereim</h3><p class="muted">A karakteradatbázis még nincs összekapcsolva. A karaktereid adatai itt jelennek majd meg az integráció után.</p></div></section>
+      <section id="statisticsPage" class="page hidden"><div class="panel"><div class="panel-head"><h3>Fiókstatisztikák</h3></div><div class="ucp-detail"><span>Fiók létrehozása</span><b id="statCreated">—</b></div><div class="ucp-detail"><span>Utolsó belépés</span><b id="statLastLogin">—</b></div><div class="ucp-detail"><span>Hozzáférés</span><b id="statRole">—</b></div></div><div class="panel"><h3>Játékstatisztikák</h3><p class="muted">A játékadatok még nincsenek összekapcsolva a felhasználói fiókoddal.</p></div></section>
+      <section id="dashboardPage" class="page hidden">
         <div class="welcome"><div><p class="eyebrow">ADMINISZTRÁCIÓ</p><h1>Üdvözlünk, <em id="welcomeName">—</em>!</h1><p id="welcomeDate"></p></div><div class="welcome-symbol" role="img" aria-label="Project-Alpha embléma"></div></div>
         <div class="stats">
           <article class="stat"><span>Saját rangod</span><strong id="myRank">—</strong><small>Hozzáférési szinted</small></article>
-          <article class="stat hidden" id="membersStat"><span>Aktív felhasználók</span><strong id="userCount">—</strong><small id="disabledCount">Letiltva: —</small></article>
+          <article class="stat hidden" id="membersStat"><span>Aktív felhasználók</span><strong id="userCount">—</strong><small id="disabledCount">Letiltva: —</small><small id="ucpMemberCount"></small></article>
           <article class="stat hidden" id="pendingStat"><span>Függő kérelmek</span><strong id="dashboardPending">—</strong><button class="link-button" id="openRequests">Kérelmek megnyitása →</button></article>
         </div>
         <div class="panel hidden" id="rankPanel"><div class="panel-head"><h3>Aktív felhasználók rangonként</h3></div><div id="rankBars" class="rank-bars"></div></div>
@@ -46,7 +65,7 @@
         <div class="panel"><div class="panel-head"><h3>Saját fiók</h3></div><div class="profile-details"><div class="avatar large" id="accountAvatar">PA</div><div><h3 id="accountName">—</h3><span class="role-chip" id="accountRole">—</span><p class="muted" id="accountSince"></p></div></div></div>
         <div class="panel password-panel"><h3>Jelszó módosítása</h3><p class="muted">Legalább 12 karakter. A mentés után újra be kell jelentkezned.</p><form id="passwordForm"><label>Jelenlegi jelszó<input name="currentPassword" type="password" autocomplete="current-password" required></label><label>Új jelszó<input name="newPassword" type="password" autocomplete="new-password" minlength="12" required></label><label>Új jelszó ismét<input name="repeat" type="password" autocomplete="new-password" minlength="12" required></label><button class="primary" type="submit">Jelszó módosítása</button></form></div>
       </section>
-      <footer>PROJECT-ALPHA <span>•</span> v3.0</footer>
+      <footer>PROJECT-ALPHA <span>•</span> v4.0</footer>
     </section>
   </main>
   <div id="toast" class="toast" role="status"></div>

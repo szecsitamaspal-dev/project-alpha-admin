@@ -6,7 +6,9 @@ const {promisify}=require('node:util');
 const {openDB}=require('./db');
 const scrypt=promisify(crypto.scrypt);
 const ROLES=['Tulajdonos','Fejlesztő','Contributor','Director','Szuperadmin','Főadmin','Admin 5','Admin 4','Admin 3','Admin 2','Admin 1'];
+const USER_ROLE='Felhasználó';
 const assignable=ROLES.slice(1);
+const accountRoles=[...ROLES,USER_ROLE];
 const PERMISSIONS=[
   {id:'users.view',label:'Felhasználók megtekintése',description:'A jóváhagyott és letiltott fiókok listája.'},
   {id:'audit.view',label:'Admin napló megtekintése',description:'Az adminisztrációs műveletek naplója.'},
@@ -15,8 +17,9 @@ const PERMISSIONS=[
 ];
 const ALL_PERMISSIONS=PERMISSIONS.map(p=>p.id);
 const defaultPermissions=role=>role==='Tulajdonos'?ALL_PERMISSIONS:ROLES.indexOf(role)<=4?['users.view','audit.view']:['users.view'];
-const lower=(actor,target)=>ROLES.indexOf(target)>ROLES.indexOf(actor);
+const lower=(actor,target)=>ROLES.includes(actor)&&accountRoles.includes(target)&&accountRoles.indexOf(target)>accountRoles.indexOf(actor);
 async function permissionsFor(q,role){
+  if(!ROLES.includes(role))return [];
   if(role==='Tulajdonos')return [...ALL_PERMISSIONS];
   const row=(await q('SELECT permissions FROM role_permissions WHERE role=?',[role]))[0];
   return row?JSON.parse(row.permissions).filter(p=>ALL_PERMISSIONS.includes(p)):defaultPermissions(role);
@@ -93,6 +96,44 @@ async function start(){
     return {configured:!!row,lastSeen:last,online:last!==null&&Date.now()-last<180000,players:last!==null&&Date.now()-last<180000?Number(row.players):null,capacity:last!==null&&Date.now()-last<180000?Number(row.capacity):null};
   };
 
+  // Ordinary UCP accounts have a separate credential/session namespace. A rollback to old
+  // ACP software cannot accidentally treat an ordinary member as an administrator.
+  await db.tx(async q=>{
+    await q("CREATE TABLE IF NOT EXISTS ucp_members (id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('active','disabled')), created_at TEXT NOT NULL)");
+    await q("CREATE TABLE IF NOT EXISTS ucp_sessions (token_hash TEXT PRIMARY KEY, account_id TEXT NOT NULL REFERENCES ucp_members(id) ON DELETE CASCADE, expires_at BIGINT NOT NULL)");
+    await q("CREATE INDEX IF NOT EXISTS ucp_sessions_expiry ON ucp_sessions(expires_at)");
+  });
+  async function byName(q,username){
+    const staff=(await q('SELECT * FROM accounts WHERE username=?',[username]))[0];
+    if(staff)return staff;
+    const player=(await q('SELECT * FROM ucp_members WHERE username=?',[username]))[0];
+    return player?{...player,role:USER_ROLE}:null;
+  }
+  async function byId(q,accountId){
+    const staff=(await q('SELECT * FROM accounts WHERE id=?',[accountId]))[0];
+    if(staff)return staff;
+    const player=(await q('SELECT * FROM ucp_members WHERE id=?',[accountId]))[0];
+    return player?{...player,role:USER_ROLE}:null;
+  }
+  const accountTable=u=>u.role===USER_ROLE?'ucp_members':'accounts';
+  const sessionTable=u=>u.role===USER_ROLE?'ucp_sessions':'sessions';
+  async function revokeSessions(q,accountId){
+    await q('DELETE FROM sessions WHERE account_id=?',[accountId]);
+    await q('DELETE FROM ucp_sessions WHERE account_id=?',[accountId]);
+  }
+  async function changeRole(q,target,role){
+    if(role===USER_ROLE&&target.role!==USER_ROLE){
+      await q('INSERT INTO ucp_members(id,username,password_hash,status,created_at) VALUES(?,?,?,?,?)',[target.id,target.username,target.password_hash,target.status==='pending'?'active':target.status,target.created_at]);
+      await q('DELETE FROM accounts WHERE id=?',[target.id]);
+    }else if(target.role===USER_ROLE&&role!==USER_ROLE){
+      await q('INSERT INTO accounts VALUES(?,?,?,?,?,?)',[target.id,target.username,target.password_hash,role,target.status,target.created_at]);
+      await q('DELETE FROM ucp_members WHERE id=?',[target.id]);
+    }else if(role!==USER_ROLE){
+      await q("UPDATE accounts SET role=?,status=? WHERE id=?",[role,target.status==='pending'?'active':target.status,target.id]);
+    }
+    await revokeSessions(q,target.id);
+  }
+
   const existing=await db.tx(async q=>(await q("SELECT id FROM accounts WHERE role='Tulajdonos'"))[0]);
   if(!existing){
     const username=cleanName(process.env.OWNER_USERNAME), pass=process.env.OWNER_PASSWORD;
@@ -104,36 +145,14 @@ async function start(){
       await audit(q,'system','Tulajdonosi fiók létrehozása',username);
     });
   }
-  // Owner recovery is only initiated via the authenticated hosting control plane.
-  // Never expose a web reset endpoint or persist the temporary plaintext password.
-  await db.tx(q=>q('CREATE TABLE IF NOT EXISTS owner_reset_events (reset_id TEXT PRIMARY KEY, created_at TEXT NOT NULL)'));
-  const resetId=process.env.OWNER_RESET_ID;
-  const resetPassword=process.env.OWNER_RESET_PASSWORD;
-  if(resetId||resetPassword){
-    if(!resetId||!/^[a-zA-Z0-9_-]{8,100}$/.test(resetId)||!validPass(resetPassword)||resetPassword==='ChangeThisPassword123!'){
-      console.warn('Tulajdonosi visszaállítás kihagyva: hiányos vagy érvénytelen beállítás.');
-    }else{
-      await db.tx(async q=>{
-        if((await q('SELECT reset_id FROM owner_reset_events WHERE reset_id=?',[resetId])).length)return;
-        const account=(await q("SELECT id,username FROM accounts WHERE role='Tulajdonos' AND status='active'"))[0];
-        if(!account||!existing||account.id!==existing.id||account.username!==cleanName(process.env.OWNER_USERNAME)){
-          console.warn('Tulajdonosi visszaállítás kihagyva: a meglévő tulajdonosi fiók nem egyezik.');
-          return;
-        }
-        await q('UPDATE accounts SET password_hash=? WHERE id=?',[await passwordHash(resetPassword),account.id]);
-        await q('DELETE FROM sessions WHERE account_id=?',[account.id]);
-        await q('INSERT INTO owner_reset_events(reset_id,created_at) VALUES(?,?)',[resetId,now()]);
-        await audit(q,'system','Tulajdonosi jelszó visszaállítása',account.username);
-        console.log('Tulajdonosi jelszó visszaállítva. Távolítsd el az OWNER_RESET_ID és OWNER_RESET_PASSWORD változókat.');
-      });
-    }
-  }
-  delete process.env.OWNER_RESET_PASSWORD;
   const dummy=await passwordHash(random());
   async function authenticated(q,req){
     const token=tokenOf(req);if(!token)fail(401,'Bejelentkezés szükséges.');
     const user=(await q("SELECT a.* FROM accounts a JOIN sessions s ON s.account_id=a.id WHERE s.token_hash=? AND s.expires_at>? AND a.status='active'",[hash(token),Date.now()]))[0];
-    if(!user)fail(401,'Bejelentkezés szükséges.');return user;
+    if(user)return user;
+    const member=(await q("SELECT a.* FROM ucp_members a JOIN ucp_sessions s ON s.account_id=a.id WHERE s.token_hash=? AND s.expires_at>? AND a.status='active'",[hash(token),Date.now()]))[0];
+    if(!member)fail(401,'Bejelentkezés szükséges.');
+    return {...member,role:USER_ROLE};
   }
   const owner=u=>{if(u.role!=='Tulajdonos')fail(403,'Csak a Tulajdonos jogosult erre.')};
   const server=http.createServer(async(req,res)=>{
@@ -148,8 +167,10 @@ async function start(){
       const url=new URL(req.url,origin), p=url.pathname, method=req.method;
       if(p==='/health'&&method==='GET'){await db.tx(q=>q('SELECT 1'));return json(res,200,{ok:true})}
       if(method==='GET'&&staticFiles[p])return sendFile(res,staticFiles[p]);
-      if(p==='/panel'&&method==='GET'){
-        try{await db.tx(q=>authenticated(q,req))}catch(e){if(e.status===401){res.writeHead(303,{Location:'/'});return res.end()}throw e}
+      if(['/panel','/acp','/ucp'].includes(p)&&method==='GET'){
+        let user;
+        try{user=await db.tx(q=>authenticated(q,req))}catch(e){if(e.status===401){res.writeHead(303,{Location:'/'});return res.end()}throw e}
+        if(p!=='/ucp'&&user.role===USER_ROLE){res.writeHead(303,{Location:'/ucp'});return res.end()}
         return sendFile(res,'panel.html');
       }
       if(!p.startsWith('/api/'))fail(404,'Nem található.');
@@ -179,23 +200,27 @@ async function start(){
           if(!validName(username)||!validPass(b.password))fail(400,'Felhasználónév: 3–24 angol betű, szám, _ vagy -. Jelszó: legalább 12 karakter, legfeljebb 256 bájt.');
           const ph=await limitedHash(()=>passwordHash(b.password));
           await db.tx(async q=>{
-            if((await q('SELECT id FROM accounts WHERE username=?',[username])).length)fail(409,'Ez a felhasználónév már foglalt.');
+            if(await byName(q,username))fail(409,'Ez a felhasználónév már foglalt.');
             await q('INSERT INTO accounts VALUES(?,?,?,?,?,?)',[id(),username,ph,null,'pending',now()]);
             await audit(q,username,'Regisztrációs kérelem','');
           });
           return json(res,201,{status:'pending'});
         }
-        const user=validName(username)?await db.tx(async q=>(await q('SELECT * FROM accounts WHERE username=?',[username]))[0]):null;
+        const user=validName(username)?await db.tx(q=>byName(q,username)):null;
         const ok=typeof b.password==='string'&&Buffer.byteLength(b.password)<=256&&await limitedHash(()=>verify(b.password,user?.password_hash||dummy));
         if(!user||!ok)fail(401,'Hibás felhasználónév vagy jelszó.');
         const session=random();
         await db.tx(async q=>{
-          const fresh=(await q('SELECT * FROM accounts WHERE id=?',[user.id]))[0];
+          const fresh=await byId(q,user.id);
           if(!fresh||fresh.password_hash!==user.password_hash)fail(401,'Sikertelen bejelentkezés.');
           if(fresh.status!=='active')fail(403,({pending:'A fiókod még jóváhagyásra vár.',rejected:'A regisztrációdat elutasították.',disabled:'A fiókod le van tiltva.'})[fresh.status]);
           await q('DELETE FROM sessions WHERE expires_at<=?',[Date.now()]);
-          const old=tokenOf(req);if(old)await q('DELETE FROM sessions WHERE token_hash=?',[hash(old)]);
-          await q('INSERT INTO sessions VALUES(?,?,?)',[hash(session),fresh.id,Date.now()+8*3600000]);
+          await q('DELETE FROM ucp_sessions WHERE expires_at<=?',[Date.now()]);
+          const old=tokenOf(req);if(old){
+            await q('DELETE FROM sessions WHERE token_hash=?',[hash(old)]);
+            await q('DELETE FROM ucp_sessions WHERE token_hash=?',[hash(old)]);
+          }
+          await q('INSERT INTO '+sessionTable(fresh)+' VALUES(?,?,?)',[hash(session),fresh.id,Date.now()+8*3600000]);
           await audit(q,fresh.username,'Bejelentkezés','');
         });
         setCookie(res,session,28800);return json(res,200,{ok:true});
@@ -204,7 +229,13 @@ async function start(){
       const result=await db.tx(async q=>{
         const u=await authenticated(q,req);
         const permissions=await permissionsFor(q,u.role);
-        if(p==='/api/me'&&method==='GET')return {user:safe(u),roles:ROLES,permissions,canAudit:permissions.includes('audit.view')};
+        if(p==='/api/me'&&method==='GET')return {user:safe(u),roles:ROLES,permissions,canACP:ROLES.includes(u.role),canAudit:permissions.includes('audit.view')};
+        if(p==='/api/ucp'&&method==='GET'){
+          const last=(await q("SELECT created_at FROM audit WHERE actor=? AND action='Bejelentkezés' ORDER BY created_at DESC LIMIT 1",[u.username]))[0];
+          return {user:safe(u),canACP:ROLES.includes(u.role),lastLogin:last?.created_at||null,server:await serverSnapshot(q),charactersConnected:false};
+        }
+        // Regular accounts cannot access any ACP operation, even if a client manually calls it.
+        if(u.role===USER_ROLE&&!['/api/server-status','/api/password','/api/logout'].includes(p))fail(403,'Adminisztrátori hozzáférés szükséges.');
         if(p==='/api/server-status'&&method==='GET')return serverSnapshot(q);
         if(p==='/api/server-status/key'&&method==='POST'){
           owner(u);limit('status-key:'+u.id,5,60000);
@@ -222,11 +253,12 @@ async function start(){
         if(p==='/api/overview'&&method==='GET'){
           const result={user:safe(u),permissions,counts:null,pending:null};
           if(permissions.includes('users.view')){
-            const rows=await q("SELECT status, COUNT(*) AS count FROM accounts WHERE status IN ('active','disabled') GROUP BY status");
+            const rows=await q("SELECT status, COUNT(*) AS count FROM (SELECT status FROM accounts WHERE status IN ('active','disabled') UNION ALL SELECT status FROM ucp_members) AS all_accounts GROUP BY status");
             result.counts={active:0,disabled:0};
             for(const r of rows)result.counts[r.status]=Number(r.count);
             const ranks=await q("SELECT role, COUNT(*) AS count FROM accounts WHERE status='active' GROUP BY role");
             result.ranks=ROLES.map(role=>({role,count:Number(ranks.find(r=>r.role===role)?.count||0)}));
+            result.memberCount=Number((await q("SELECT COUNT(*) AS count FROM ucp_members WHERE status='active'"))[0].count);
           }
           if(u.role==='Tulajdonos') result.pending=Number((await q("SELECT COUNT(*) AS count FROM accounts WHERE status='pending'"))[0].count);
           return result;
@@ -249,18 +281,19 @@ async function start(){
           if(typeof b.currentPassword!=='string'||Buffer.byteLength(b.currentPassword)>256||!validPass(b.newPassword))fail(400,'Az új jelszó legalább 12 karakter legyen.');
           if(!await limitedHash(()=>verify(b.currentPassword,u.password_hash)))fail(400,'A jelenlegi jelszó hibás.');
           if(b.currentPassword===b.newPassword)fail(400,'Válassz eltérő jelszót.');
-          await q('UPDATE accounts SET password_hash=? WHERE id=?',[await limitedHash(()=>passwordHash(b.newPassword)),u.id]);
-          await q('DELETE FROM sessions WHERE account_id=?',[u.id]);
+          await q('UPDATE '+accountTable(u)+' SET password_hash=? WHERE id=?',[await limitedHash(()=>passwordHash(b.newPassword)),u.id]);
+          await revokeSessions(q,u.id);
           await audit(q,u.username,'Jelszó módosítása','');
           return {ok:true};
         }
         if(p==='/api/logout'&&method==='POST'){
-          await q('DELETE FROM sessions WHERE token_hash=?',[hash(tokenOf(req))]);await audit(q,u.username,'Kijelentkezés','');return {ok:true};
+          await q('DELETE FROM '+sessionTable(u)+' WHERE token_hash=?',[hash(tokenOf(req))]);await audit(q,u.username,'Kijelentkezés','');return {ok:true};
         }
         if(p==='/api/users'&&method==='GET'){
           requirePermission(permissions,'users.view');
           const rows=await q("SELECT id,username,role,status,created_at FROM accounts WHERE status IN ('active','disabled') ORDER BY created_at");
-          return {users:rows.map(safe)};
+          const players=await q('SELECT id,username,status,created_at FROM ucp_members ORDER BY created_at');
+          return {users:[...rows,...players.map(x=>({...x,role:USER_ROLE}))].map(safe)};
         }
         if(p==='/api/requests'&&method==='GET'){
           owner(u);return {requests:(await q("SELECT id,username,status,created_at FROM accounts WHERE status IN ('pending','rejected') ORDER BY created_at DESC")).map(safe)};
@@ -277,13 +310,13 @@ async function start(){
             requirePermission(permissions,'users.view');
             requirePermission(permissions,b.action==='role'?'users.role':'users.status');
           }
-          const target=(await q('SELECT * FROM accounts WHERE id=?',[m[2]]))[0];
+          const target=await byId(q,m[2]);
           if(!target)fail(404,'Nem található.');
           if(target.role==='Tulajdonos'||target.id===u.id)fail(403,'A Tulajdonos fiókja védett.');
           if(m[1]==='requests'){
             if(target.status!=='pending')fail(409,'A kérelmet már elbírálták.');
-            if(b.action==='approve'&&assignable.includes(b.role)){
-              await q("UPDATE accounts SET status='active',role=? WHERE id=?",[b.role,target.id]);
+            if(b.action==='approve'&&(assignable.includes(b.role)||b.role===USER_ROLE)){
+              await changeRole(q,target,b.role);
               await audit(q,u.username,'Regisztráció jóváhagyása',target.username+' · '+b.role);
             }else if(b.action==='reject'){
               await q("UPDATE accounts SET status='rejected',role=NULL WHERE id=?",[target.id]);
@@ -292,16 +325,16 @@ async function start(){
           }else{
             if(!['active','disabled'].includes(target.status))fail(409,'A fiókot először jóvá kell hagyni.');
             if(!lower(u.role,target.role))fail(403,'Csak a saját rangodnál alacsonyabb fiókot módosíthatod.');
-            if(b.action==='role'&&assignable.includes(b.role)){
+            if(b.action==='role'&&(assignable.includes(b.role)||b.role===USER_ROLE)){
               if(!lower(u.role,b.role))fail(403,'Csak saját rangodnál alacsonyabb rangot adhatsz.');
               if(u.role!=='Tulajdonos'&&(await permissionsFor(q,b.role)).some(key=>!permissions.includes(key)))fail(403,'Nem adhatsz olyan jogosultságot, amellyel nem rendelkezel.');
-              await q('UPDATE accounts SET role=? WHERE id=?',[b.role,target.id]);
+              await changeRole(q,target,b.role);
               await audit(q,u.username,'Rangmódosítás',target.username+' · '+target.role+' → '+b.role);
             }else if(b.action==='disable'||b.action==='enable'){
-              await q('UPDATE accounts SET status=? WHERE id=?',[b.action==='disable'?'disabled':'active',target.id]);
+              await q('UPDATE '+accountTable(target)+' SET status=? WHERE id=?',[b.action==='disable'?'disabled':'active',target.id]);
               await audit(q,u.username,b.action==='disable'?'Fiók letiltása':'Fiók aktiválása',target.username);
             }else fail(400,'Érvénytelen művelet vagy rang.');
-            await q('DELETE FROM sessions WHERE account_id=?',[target.id]);
+            await revokeSessions(q,target.id);
           }
           return {ok:true};
         }
